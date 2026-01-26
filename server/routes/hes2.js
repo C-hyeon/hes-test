@@ -90,12 +90,19 @@ const startListenerIfNeeded = () => {
             if (!state.initialized) {
                 state.latestData = nextData;
                 state.initialized = true;
+                state.seq = Date.now();
                 return;
             }
 
             const prevData = state.latestData;
             state.latestData = nextData;
-            state.seq += 1;
+            
+            const now = Date.now();
+            if (now <= state.seq) {
+                state.seq += 1;
+            } else {
+                state.seq = now;
+            }
 
             const patch = buildPatch(prevData, nextData);
 
