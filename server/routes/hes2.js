@@ -14,6 +14,7 @@ const state = {
     watchers: new Map(),
     unsubscribe: null,
     sweepTimer: null,
+    lastPatchInfo: null, 
 };
 
 const pickFields = (data) => {
@@ -36,7 +37,6 @@ const buildPatch = (prev, next) => {
 
     const prevKeys = Object.keys(p);
     const nextKeys = Object.keys(n);
-
     const nextKeySet = new Set(nextKeys);
 
     for (const k of prevKeys) { if (!nextKeySet.has(k)) unset.push(k); }
@@ -44,10 +44,8 @@ const buildPatch = (prev, next) => {
     for (const k of nextKeys) {
         const pv = p[k];
         const nv = n[k];
-
         const bothObjects = pv && nv && typeof pv === "object" && typeof nv === "object";
         const changed = bothObjects ? JSON.stringify(pv) !== JSON.stringify(nv) : pv !== nv;
-
         if (changed) set[k] = nv;
     }
 
@@ -65,10 +63,8 @@ const ensureSweeper = () => {
             if (expireAt > now) continue;
 
             state.watchers.delete(res);
-
             if (res.writableEnded) continue;
-
-            try { res.json({ status: "timeout", seq: state.seq, }); } catch (_) {}
+            try { res.json({ status: "timeout", seq: state.seq }); } catch (_) {}
         }
     }, SWEEP_MS);
 
@@ -77,9 +73,7 @@ const ensureSweeper = () => {
 
 const startListenerIfNeeded = () => {
     if (state.unsubscribe) return;
-
     ensureSweeper();
-
     const docRef = db.collection("TestCollection").doc("TestDocument");
 
     state.unsubscribe = docRef.onSnapshot(
@@ -95,6 +89,8 @@ const startListenerIfNeeded = () => {
             }
 
             const prevData = state.latestData;
+            const prevSeq = state.seq; 
+
             state.latestData = nextData;
             
             const now = Date.now();
@@ -105,31 +101,27 @@ const startListenerIfNeeded = () => {
             }
 
             const patch = buildPatch(prevData, nextData);
-
             const hasChanges = Object.keys(patch.set).length > 0 || patch.unset.length > 0;
             if (!hasChanges) return;
 
+            state.lastPatchInfo = {
+                fromSeq: prevSeq,
+                toSeq: state.seq,
+                patch: patch
+            };
+
             for (const [res] of state.watchers.entries()) {
                 state.watchers.delete(res);
-
                 if (res.writableEnded) continue;
-
                 try {
-                    res.json({
-                        status: "success",
-                        seq: state.seq,
-                        patch,
-                    });
+                    res.json({ status: "success", seq: state.seq, patch });
                 } catch (_) {}
             }
         }, (error) => {
-            console.error("[HES2] Firestore snapshot error:", error?.message);
-
+            console.error("[HES] Firestore snapshot error:", error?.message);
             for (const [res] of state.watchers.entries()) {
                 state.watchers.delete(res);
-
                 if (res.writableEnded) continue;
-
                 try { res.status(500).json({ error: error.message }); } catch (_) {}
             }
         }
@@ -143,20 +135,19 @@ router.get("/api/events/subscribe", (req, res) => {
     res.setHeader("Pragma", "no-cache");
 
     const forceFull = req.query.forceFull === "1";
-
-    if (forceFull && state.initialized) {
-        res.json({
-            status: "success",
-            seq: state.seq,
-            full: state.latestData,
-        });
-        return;
-    }
-
     const since = Number(req.query.since);
     const sinceNum = Number.isFinite(since) ? since : 0;
 
-    if (state.initialized && sinceNum < state.seq) {
+    if (state.initialized && (forceFull || sinceNum < state.seq)) {
+        if (!forceFull && state.lastPatchInfo && state.lastPatchInfo.fromSeq === sinceNum) {
+             res.json({
+                status: "success",
+                seq: state.lastPatchInfo.toSeq,
+                patch: state.lastPatchInfo.patch,
+            });
+            return;
+        }
+
         res.json({
             status: "success",
             seq: state.seq,
