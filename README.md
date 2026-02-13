@@ -3,8 +3,37 @@
 ## Definition
 HTTP 양방향 통신 기법 중 '요청-지연-응답' 구조인 **Long Polling 방식**과 Cloud Firestore의 **gRPC Streaming 방식**을 유기적으로 결합하여, 양방향 통신 성능을 최적화시킨 알고리즘
 - *Client - Server* : **Long Polling**
-
 - *Server - Database* : **gRPC Streaming**
+
+## HES Sequence Diagram
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant S as Server
+    participant F as Cloud Firestore
+
+    Note over C: 로그인 완료 시 / 타임아웃 이후
+    C->>S: 이벤트 요청
+    S->>F: 리스너 연결 및 스냅샷 전송
+    Note over F: gRPC 채널 활성화
+    F-->>S: 스트리밍 활성화
+
+    loop 
+        F-->>S: 변화된 이벤트 전송
+        Note over F: 스냅샷 최신화
+        S-->>C: 이벤트 응답
+        C->>S: 이벤트 요청
+
+        break waitTime >= 600000
+            F-->>S: 동일 이벤트 전송
+            S->>F: 리스너 해제 요청
+            Note over F: gRPC 채널 비활성화
+            F-->>S: 스트리밍 비활성화
+            S-->>C: 이벤트 응답
+        end
+    end
+```
 
 ---
 
