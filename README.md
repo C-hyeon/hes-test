@@ -6,8 +6,10 @@ HTTP 양방향 통신 기법 중 '요청-지연-응답' 구조인 **Long Polling
 - *Server - Database* : **gRPC Streaming**
 
 <details>
-    <summary>HES Sequence Diagram</summary>
-    <img src="https://github.com/C-hyeon/hes-test.git/blob/SequenceDiagram.JPG">
+<summary><strong>HES Sequence Diagram</strong></summary>
+
+![HES SD](./SequenceDiagram.JPG)
+
 </details>
 
 ---
@@ -527,14 +529,14 @@ RFC 6455 표준으로 정의된 프로토콜로, 다음과 같은 핵심 특징�
 - `S2-1` 실험과 동일한 결과 (동시 접속자 100명, 업데이트 빈도 1msg/s)
 
 <details>
-    <summary>S2-1 실험결과</summary>
-    <div markdown="1">
-        <ul>
-            <li>메시지 크기 1KB 구간 : 전체적으로 HES v3 우수</li>
-            <li>메시지 크기 32KB 구간 : CPU 및 메모리 사용량의 경우 HES v3 우수 / 나머지 WebSocket 우수</li>
-            <li>메시지 크기 64KB 구간 : 네트워크 사용량의 경우 WebSocket 우수 / 나머지 HES v3 우수</li>
-        </ul>
-    </div>
+<summary>S2-1 실험결과</summary>
+<div markdown="1">
+<ul>
+<li>메시지 크기 1KB 구간 : 전체적으로 HES v3 우수</li>
+<li>메시지 크기 32KB 구간 : CPU 및 메모리 사용량의 경우 HES v3 우수 / 나머지 WebSocket 우수</li>
+<li>메시지 크기 64KB 구간 : 네트워크 사용량의 경우 WebSocket 우수 / 나머지 HES v3 우수</li>
+</ul>
+</div>
 </details>
 
 ---
