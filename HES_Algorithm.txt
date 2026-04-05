@@ -1,0 +1,114 @@
+0. 메인
+
+FUNCTION MAIN():
+    INIT()
+
+    ON client.connect:
+        LOOP(client)
+
+    ON client.disconnect:
+        cleanup(client)
+
+----------------------------------------
+
+1. 초기화
+
+FUNCTION INIT():
+    snapshot ← loadInitialData()
+    A_ZONE ← deepCopy(snapshot)
+    B_ZONE ← deepCopy(snapshot)
+    PQ ← []
+ 
+    retryCount ← 0
+
+----------------------------------------
+
+2. 대기 LOOP
+
+FUNCTION LOOP(client):
+    WHILE client.connected:
+        event ← waitForEvent(timeout = 600s)
+
+        IF event = NULL:
+            send(client, "no change")
+            CONTINUE
+        END IF
+
+        IF isTaskAvailable():
+            RUN_TASK(event, client)
+        ELSE:
+            PQ.enqueue(event.id, event.data)
+        END IF
+    END WHILE
+
+----------------------------------------
+
+3. TASK 실행
+
+FUNCTION RUN_TASK(event, client):
+    IF PQ.isNotEmpty():
+        snapshot ← PQ.dequeue()
+        B_ZONE.apply(snapshot)
+    ELSE IF event ≠ NULL:
+        B_ZONE.apply(event.id, event.data)
+    ELSE:
+        RETURN SUCCESS
+    END IF
+
+    δ ← COMPUTE_DELTA(A_ZONE, B_ZONE)
+
+    retryCount ← 0
+    LOOP:
+        success ← sendToClient(client, δ)
+
+        IF success:
+            A_ZONE ← deepCopy(B_ZONE)
+            RETURN SUCCESS
+        END IF
+
+        retryCount ← retryCount + 1
+        IF retryCount > 10:
+            B_ZONE ← deepCopy(A_ZONE)
+            RETURN FAILURE
+        END IF
+
+        EXPONENTIAL_BACKOFF(retryCount)
+    END LOOP
+
+----------------------------------------
+
+4. 지수적 Back-off
+
+FUNCTION EXPONENTIAL_BACKOFF(attempt):
+    exp ← clamp(2^attempt, min=1, max=32)
+    jitter ← 0.6 + random() × 0.8
+    delay ← floor(300 × exp × jitter)
+
+    sleep(delay)
+
+----------------------------------------
+
+5. Delta 계산
+
+FUNCTION COMPUTE_DELTA(A, B) → δ:
+    δ.added ← {}
+    δ.modified ← {}
+    δ.deleted ← []
+
+    FOR EACH key IN B:
+        IF key NOT IN A:
+            δ.added[key] ← B[key]
+        ELSE IF A[key] ≠ B[key]:
+            δ.modified[key] ← B[key]
+        END IF
+    END FOR
+
+    FOR EACH key IN A:
+        IF key NOT IN B:
+            δ.deleted.push(key)
+        END IF
+    END FOR
+
+    RETURN δ
+
+----------------------------------------
