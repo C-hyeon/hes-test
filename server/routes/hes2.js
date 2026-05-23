@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const { db } = require("../firebase/firebase");
 
-const TIMEOUT_MS = 600000;
+const TIMEOUT_MS = 30000;
 const SWEEP_MS = 1000;
 
 const FIELD_WHITELIST = []; 

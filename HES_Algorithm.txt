@@ -1,5 +1,3 @@
-1. 메인
-
 FUNCTION MAIN():
     snapshot ← loadInitialData()
     A_ZONE ← deepCopy(snapshot)
@@ -7,84 +5,47 @@ FUNCTION MAIN():
     PQ ← []
 
     WHILE client.connected:
-        event ← waitForEvent(timeout = 600s)
+        event ← waitForEvent(30,000ms)
 
         IF event = NULL:
-            send(client, "no change")
+            waitForEvent(NONE)
             CONTINUE
         END IF
 
-        IF isTaskAvailable():
-            RUN_TASK(event, client)
-        ELSE:
-            PQ.enqueue(event.id, event.data)
+        IF NOT isTaskAvailable():
+            PQ.enqueue(deepCopy(event))
+            CONTINUE
         END IF
+
+        IF PQ.isNotEmpty():
+            B_ZONE.apply(PQ.dequeue())
+        ELSE:
+            latestSnapshot ← DB.loadLatest(event.id)
+            B_ZONE.apply(latestSnapshot)
+        END IF
+
+        δ ← computeDelta(A_ZONE, B_ZONE)
+        retryCount ← 0
+
+        LOOP:
+            success ← sendToClient(client, δ, 2,000ms)
+
+            IF success:
+                A_ZONE ← deepCopy(B_ZONE)
+                send(client, "TASK SUCCESS")
+                BREAK
+            END IF
+
+            IF retryCount >= 3:
+                B_ZONE ← deepCopy(A_ZONE)
+                send(client, "TASK FAILURE")
+                BREAK
+            ELSE:
+                retryCount ← retryCount + 1
+                CONTINUE
+            END IF
+        END LOOP
     END WHILE
 
     cleanup(client)
-
-----------------------------------------
-
-2. TASK 실행
-
-FUNCTION RUN_TASK(event, client):
-    IF PQ.isNotEmpty():
-        changedKeys ← B_ZONE.apply(PQ.dequeue())
-    ELSE:
-        changedKeys ← B_ZONE.apply(event.id, event.data)
-    END IF
-
-    δ ← COMPUTE_DELTA(A_ZONE, B_ZONE, changedKeys)
-
-    retryCount ← 0
-    LOOP:
-        success ← sendToClient(client, δ)
-
-        IF success = TRUE:
-            A_ZONE ← deepCopy(B_ZONE)
-            RETURN SUCCESS
-        END IF
-
-        retryCount ← retryCount + 1
-        IF retryCount > 10:
-            B_ZONE ← deepCopy(A_ZONE)
-            RETURN FAILURE
-        END IF
-
-        EXPONENTIAL_BACKOFF(retryCount)
-        CONTINUE
-    END LOOP
-
-----------------------------------------
-
-3. 지수적 Back-off
-
-FUNCTION EXPONENTIAL_BACKOFF(attempt):
-    exp ← clamp(2^attempt, max=32)
-    jitter ← 0.6 + random() × 0.8
-    delay ← floor(300 × exp × jitter)
-
-    sleep(delay)
-
-----------------------------------------
-
-4. Delta 계산
-
-FUNCTION COMPUTE_DELTA(A, B, changedKeys) → δ:
-    δ.added ← {}
-    δ.modified ← {}
-    δ.deleted ← []
-
-    FOR EACH key IN changedKeys:
-        IF key NOT IN A:
-            δ.added[key] ← B[key]
-        ELSE IF key NOT IN B:
-            δ.deleted.push(key)
-        ELSE:
-            δ.modified[key] ← B[key]
-        END IF
-    END FOR
-
-    RETURN δ
-
-----------------------------------------
+END FUNCTION

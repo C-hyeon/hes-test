@@ -15,6 +15,6 @@ const server = app.listen(PORT, () => {
     console.log(`${PORT} 포트에서 서버 실행 중...`);
 });
 
-server.keepAliveTimeout = 610000;
-server.headersTimeout = 620000;
-server.requestTimeout = 630000;
+server.keepAliveTimeout = 31000;
+server.headersTimeout = 32000;
+server.requestTimeout = 33000;
