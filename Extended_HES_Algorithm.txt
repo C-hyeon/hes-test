@@ -1,0 +1,104 @@
+MESSAGE ← { type, taskId, seq, payload }
+
+FUNCTION MAIN():
+    snapshot ← loadInitialData()
+    A_ZONE ← snapshot
+    B_ZONE ← snapshot
+    PQ ← []
+
+    checkpoint ← handshake(client)
+
+    IF checkpoint ≠ A_ZONE.taskId:
+        IF DELTA_LOG.has(checkpoint):
+            δ ← DELTA_LOG.mergeFrom(checkpoint)
+        ELSE:
+            δ ← A_ZONE
+        END IF
+        START sendDelta(δ)
+    END IF
+
+    WHILE client.connected:
+        event ← waitForEvent(30,000ms)
+
+        IF event = NULL:
+            send(client, "ping")
+            IF NOT waitForPong(client, 2,000ms):
+                BREAK
+            END IF
+            CONTINUE
+        END IF
+
+        IF NOT isTaskAvailable():
+            PQ.enqueue(event)
+            CONTINUE
+        END IF
+
+        START runTask(event)
+    END WHILE
+
+    cleanup(client)
+END FUNCTION
+
+
+FUNCTION runTask(snapshot):
+    B_ZONE ← snapshot
+    δ ← computeDelta(A_ZONE, B_ZONE)
+    DELTA_LOG.save(δ)
+    sendDelta(δ)
+END FUNCTION
+
+
+FUNCTION sendDelta(δ):
+    retryCount ← 0
+
+    LOOP:
+        success ← sendToClient(client, δ, 2,000ms)
+
+        IF success:
+            A_ZONE ← B_ZONE
+            send(client, "success")
+            BREAK
+        END IF
+
+        IF retryCount >= 3:
+            B_ZONE ← A_ZONE
+            send(client, "failure")
+            BREAK
+        END IF
+
+        retryCount ← retryCount + 1
+    END LOOP
+
+    IF PQ.isNotEmpty():
+        runTask(PQ.dequeue())
+    END IF
+END FUNCTION
+
+
+FUNCTION CLIENT():
+    checkpoint ← NULL
+
+    LOOP:
+        connect(server, checkpoint)
+
+        WHILE server.connected:
+            message ← receive(server)
+
+            IF message.type = "delta":
+                IF NOT isDuplicate(message.seq):
+                    staged ← applyDelta(data, message.payload)
+                END IF
+                sendAck(server, message)
+            ELSE IF message.type = "success":
+                data ← staged
+                checkpoint ← message.taskId
+            ELSE IF message.type = "failure":
+                discard(staged)
+            ELSE IF message.type = "ping":
+                send(server, "pong")
+            END IF
+        END WHILE
+
+        waitBackoff()
+    END LOOP
+END FUNCTION

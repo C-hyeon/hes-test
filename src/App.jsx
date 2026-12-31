@@ -1,9 +1,9 @@
-import Hes2 from "./utils/Hes2";
+import Hes3 from "./utils/Hes3";
 
 const App = () => {
   return (
     <>
-      <Hes2 />
+      <Hes3 />
     </>
   );
 }

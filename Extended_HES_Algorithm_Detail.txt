@@ -1,0 +1,182 @@
+MESSAGE FORMAT: { type, taskId, seq, payload }
+    type ∈ { delta, success, failure, ping, pong }
+
+
+FUNCTION MAIN():
+    LATEST ← { taskId: newTaskId(), data: loadInitialData() }
+    DELTA_LOG ← []
+    SESSIONS ← {}
+
+    ON HANDSHAKE(client, checkpoint):
+        session ← openSession(client, checkpoint)
+
+    ON DB_CHANGE(data):
+        δ ← computeDelta(LATEST.data, data)
+
+        IF δ = EMPTY:
+            RETURN
+        END IF
+
+        previous ← LATEST
+        LATEST ← { taskId: newTaskId(), data: data }
+        DELTA_LOG.append({ from: previous.taskId, to: LATEST.taskId, δ }, limit = 100)
+
+        FOR EACH session IN SESSIONS:
+            onEvent(session, LATEST)
+        END FOR
+END FUNCTION
+
+
+FUNCTION openSession(client, checkpoint):
+    session ← { client, A_ZONE: LATEST, B_ZONE: LATEST, PQ: [], seq: 0 }
+    SESSIONS.add(session)
+    START heartbeat(session)
+
+    IF checkpoint ≠ session.A_ZONE.taskId:
+        IF DELTA_LOG.hasEntryFrom(checkpoint):
+            δ ← mergeDeltas(DELTA_LOG.entriesFrom(checkpoint))
+        ELSE:
+            δ ← fullSnapshot(session.A_ZONE)
+        END IF
+
+        START runTask(session, δ, isRecovery = TRUE)
+    END IF
+
+    RETURN session
+END FUNCTION
+
+
+FUNCTION onEvent(session, snapshot):
+    IF NOT isTaskAvailable(session):
+        IF session.PQ.size >= 100:
+            session.PQ.dequeue()
+        END IF
+
+        session.PQ.enqueue(snapshot)
+        RETURN
+    END IF
+
+    applySnapshot(session, snapshot)
+END FUNCTION
+
+
+FUNCTION applySnapshot(session, snapshot):
+    session.B_ZONE ← snapshot
+    δ ← computeDelta(session.A_ZONE, session.B_ZONE)
+    START runTask(session, δ, isRecovery = FALSE)
+END FUNCTION
+
+
+FUNCTION runTask(session, δ, isRecovery):
+    client ← session.client
+    taskId ← session.B_ZONE.taskId
+    message ← { delta, taskId, nextSeq(session), δ }
+    retryCount ← 0
+
+    LOOP:
+        send(client, message)
+        success ← waitForAck(client, taskId, message.seq, 2,000ms)
+
+        IF success:
+            session.A_ZONE ← session.B_ZONE
+            send(client, { success, taskId, nextSeq(session), NULL })
+            BREAK
+        END IF
+
+        IF retryCount >= 3:
+            session.B_ZONE ← session.A_ZONE
+            send(client, { failure, taskId, nextSeq(session), NULL })
+
+            IF isRecovery:
+                close(client)
+                cleanup(session)
+                RETURN
+            END IF
+
+            BREAK
+        ELSE:
+            retryCount ← retryCount + 1
+            CONTINUE
+        END IF
+    END LOOP
+
+    IF session.PQ.isNotEmpty():
+        applySnapshot(session, session.PQ.dequeue())
+    END IF
+END FUNCTION
+
+
+FUNCTION heartbeat(session):
+    client ← session.client
+
+    WHILE client.connected:
+        received ← waitForAnyMessage(client, 30,000ms)
+
+        IF received:
+            CONTINUE
+        END IF
+
+        send(client, { ping, session.A_ZONE.taskId, nextSeq(session), NULL })
+        alive ← waitForAnyMessage(client, 2,000ms)
+
+        IF NOT alive:
+            close(client)
+        END IF
+    END WHILE
+
+    cleanup(session)
+END FUNCTION
+
+
+FUNCTION CLIENT():
+    COMMITTED ← { taskId: NULL, data: {} }
+    attempt ← 0
+
+    LOOP:
+        STAGED ← NULL
+        lastSeq ← 0
+        server ← handshake(checkpoint = COMMITTED.taskId)
+
+        WHILE server.connected:
+            message ← waitForMessage(server, 35,000ms)
+
+            IF message = NULL:
+                BREAK
+            END IF
+
+            attempt ← 0
+
+            IF message.seq <= lastSeq:
+                IF message.type = delta:
+                    send(server, { success, message.taskId, message.seq, NULL })
+                END IF
+                CONTINUE
+            END IF
+
+            lastSeq ← message.seq
+
+            SWITCH message.type:
+                CASE delta:
+                    STAGED ← { message.taskId, applyDelta(COMMITTED.data, message.payload) }
+                    send(server, { success, message.taskId, message.seq, NULL })
+
+                CASE success:
+                    IF STAGED ≠ NULL AND STAGED.taskId = message.taskId:
+                        COMMITTED ← STAGED
+                        STAGED ← NULL
+                        render(COMMITTED.data)
+                    END IF
+
+                CASE failure:
+                    STAGED ← NULL
+
+                CASE ping:
+                    send(server, { pong, message.taskId, message.seq, NULL })
+            END SWITCH
+        END WHILE
+
+        close(server)
+        attempt ← attempt + 1
+        wait(500ms × min(2^attempt, 32) × random(0.6, 1.4))
+    END LOOP
+END FUNCTION
